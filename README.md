@@ -120,6 +120,8 @@ Available as Indigo Actions on any **AlphaESS Inverter** device — usable in Ac
 
 A running dispatch auto-stops on its own once its duration elapses — no separate "stop" step needed unless you want to end it early. Starting a new dispatch (of any type) simply replaces whatever was active before, since the inverter only ever holds one dispatch configuration at a time.
 
+**Placeholders in action fields.** Power, Cutoff SoC and Duration accept Indigo substitutions, e.g. `%%v:123456789%%` for a variable's value or `%%d:123456789:stateId%%` for a device state, so one Action Group can use a value kept in a variable. The text is expanded just before it's read as a number. If a non-blank value still isn't a number (unknown variable, text value, typo), a warning names the field and the plugin carries on with the next fallback (the device's default for that Force action, then the built-in one) rather than failing silently.
+
 **Validated ranges.** Every dispatch parameter is checked before anything is sent to the inverter — an out-of-range value logs an error and aborts the call rather than writing it. Cutoff SoC: 4–100%. Duration: 0–480 min (8 hours). Power: 0–20 kW for Force Charging/Discharging/Import, -20 to +20 kW for Dispatch (positive = discharge/export, negative = charge/import) — further capped to the Inverter AC Power Limit config field, so a call can never request more power than the inverter is actually rated for. These ranges are cross-checked against two independently maintained reference projects that agree exactly: [senalse/ha-alphaess-modbus](https://github.com/senalse/ha-alphaess-modbus)'s number-entity definitions and [Hillview Lodge](https://projects.hillviewlodge.ie/alphaess/)'s Home Assistant YAML integration.
 
 **Not yet implemented:** Force Export and Excess Export. Like Force Import, both need a continuous servo loop against live PV/load/grid readings rather than a single fixed write, but on the export side of the meter instead — deferred to a future release.
@@ -151,6 +153,10 @@ Dispatch start (in the Event Log, without needing debug on) always includes the 
 ## Upgrading from a version before the Solar/Battery/Grid split
 
 If you have an existing **AlphaESS Inverter** device from before this device was split into four, `pvPower`/`gridPower`/`batteryPower`/`batterySoC`/`batterySoH`/`lifetimeFeedToGrid`/`lifetimeConsumedFromGrid` have moved off it onto the new Solar/Battery/Grid devices (auto-created the first time it polls successfully after upgrading). Any Control Pages or triggers referencing those states directly on the Inverter device will need to be re-pointed at the new devices.
+
+## Changelog
+
+- **2026.10.11** - Dispatch/Force action fields now expand `%%v:...%%` and `%%d:...%%` placeholders (previously the literal text was ignored and the device default used instead, so e.g. a variable-driven cutoff silently became the default). Non-numeric values now log a warning instead of falling back silently.
 
 ## Credits
 
