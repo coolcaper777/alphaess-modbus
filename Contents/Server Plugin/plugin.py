@@ -627,12 +627,14 @@ DASHBOARD_HTML = """<!doctype html>
   var deviceSelect = document.getElementById("deviceSelect");
 
   function formatPower(watts) {
+    if (watts === null || watts === undefined) return "-";
     var abs = Math.abs(watts);
     if (abs < 1000) return Math.round(watts) + " W";
     return (watts / 1000).toFixed(2) + " kW";
   }
 
   function fmt(value, decimals, unit) {
+    if (value === null || value === undefined) return "-";
     return Number(value).toFixed(decimals) + " " + unit;
   }
 
@@ -1106,11 +1108,13 @@ DASHBOARD_HTML = """<!doctype html>
       var solar = flowLatest.solar, battery = flowLatest.battery, grid = flowLatest.grid,
           ev = flowLatest.ev, inverter = flowLatest.inverter, connected = flowLatest.connected;
 
-      var pvPower = solar ? solar.pvPower : 0;
-      var batteryPower = battery ? battery.batteryPower : 0;
-      var gridPower = grid ? grid.gridPower : 0;
-      var evPower = ev ? ev.power : 0;
-      var loadPower = inverter ? inverter.loadPower : 0;
+      // A state the plugin has not written yet arrives as null; the flow
+      // maths below treats it as 0, while the detail panels show "-".
+      var pvPower = (solar && solar.pvPower) || 0;
+      var batteryPower = (battery && battery.batteryPower) || 0;
+      var gridPower = (grid && grid.gridPower) || 0;
+      var evPower = (ev && ev.power) || 0;
+      var loadPower = (inverter && inverter.loadPower) || 0;
       var homeNet = Math.max(0, loadPower - evPower);
       // SoC-based, not the fixed --series-battery token - matches the app's
       // own socColor(_:), used for both the battery node and its flow line.
@@ -3151,10 +3155,10 @@ class Plugin(indigo.PluginBase):
                 "devices": device_list,
                 "errorState": error_state,
                 "ev": ev,
-                "inverter": {k: target.states.get(k, 0) for k in INVERTER_STATE_KEYS},
-                "solar": {k: solar.states.get(k, 0) for k in SOLAR_STATE_KEYS} if solar else None,
-                "battery": {k: battery.states.get(k, 0) for k in BATTERY_STATE_KEYS} if battery else None,
-                "grid": {k: grid.states.get(k, 0) for k in GRID_STATE_KEYS} if grid else None,
+                "inverter": {k: target.states.get(k) for k in INVERTER_STATE_KEYS},
+                "solar": {k: solar.states.get(k) for k in SOLAR_STATE_KEYS} if solar else None,
+                "battery": {k: battery.states.get(k) for k in BATTERY_STATE_KEYS} if battery else None,
+                "grid": {k: grid.states.get(k) for k in GRID_STATE_KEYS} if grid else None,
             }
             reply["content"] = json.dumps(payload)
             return reply
