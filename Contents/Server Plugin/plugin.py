@@ -1534,6 +1534,14 @@ def _decode_modbus_string(registers: list) -> str:
     return b.decode("ascii", errors="replace").rstrip("\x00")
 
 
+class _BadActionValue(Exception):
+    """An Action field was filled in but cannot be read as a number.
+
+    Raised by ``Plugin._resolve_number`` so the dispatch Actions can refuse to
+    run instead of silently using a different value.
+    """
+
+
 class _MenuPluginAction:
     """Minimal stand-in for indigo.PluginAction, for MenuItems.xml callbacks
     that call an existing Actions.xml callback directly with no per-call
@@ -2004,6 +2012,15 @@ class Plugin(indigo.PluginBase):
         # round() doesn't help here, since Indigo shows the raw double's full
         # binary expansion (e.g. "90.40000000000001") regardless of how
         # cleanly the Python float was rounded before being sent.
+        if solar_ok:
+            # gridFrequency is read via the solar/inverter-health cluster
+            # (see the REGISTERS comment for why) - updated on the Grid
+            # device independently of grid_ok/gridCluster's own success.
+            # Written BEFORE the error state is set below: every state write
+            # clears a device's error flag, so writing it afterwards would
+            # hide a failed grid-cluster read until the next poll.
+            grid_dev.updateStatesOnServer([{"key": "gridFrequency", "value": values["gridFrequency"], "decimalPlaces": 2}])
+
         if grid_ok:
             grid_dev.updateStatesOnServer([
                 {"key": "gridPower", "value": int(values["gridPower"])},
@@ -2019,12 +2036,6 @@ class Plugin(indigo.PluginBase):
             grid_dev.setErrorStateOnServer(None)
         else:
             grid_dev.setErrorStateOnServer(cluster_errors.get(GRID_CLUSTER_START, "Modbus read error"))
-
-        if solar_ok:
-            # gridFrequency is read via the solar/inverter-health cluster
-            # (see the REGISTERS comment for why) - updated on the Grid
-            # device independently of grid_ok/gridCluster's own success.
-            grid_dev.updateStatesOnServer([{"key": "gridFrequency", "value": values["gridFrequency"], "decimalPlaces": 2}])
 
         if battery_ok:
             battery_dev.updateStatesOnServer([
@@ -2238,11 +2249,12 @@ class Plugin(indigo.PluginBase):
         Action field text goes through Indigo's ``substitute()`` first, so
         ``%%v:<variableId>%%`` (variable) and ``%%d:<deviceId>:<stateId>%%``
         (device state) placeholders work in Dispatch/Force action fields. A
-        non-blank value that still can't be read as a number - an unknown
-        variable, a placeholder that expands to text, a typo - logs a
-        warning naming the field and what was used instead, rather than
-        silently falling back (a dispatch cutoff quietly becoming 90 instead
-        of 100 is exactly the kind of thing that must not go unnoticed).
+        non-blank Action value that still can't be read as a number - an
+        unknown variable, a placeholder that expands to text, a typo - raises
+        ``_BadActionValue`` so the caller can refuse to dispatch (a cutoff
+        quietly becoming 90 instead of 100 would be a real change to what the
+        inverter does). A bad device default only logs a warning and uses the
+        next fallback.
 
         Args:
             override: The Action instance's own field value (may be blank/None).
@@ -2260,6 +2272,8 @@ class Plugin(indigo.PluginBase):
                 try:
                     text = (self.substitute(text) or "").strip()
                 except Exception as e:
+                    if source == "action":
+                        raise _BadActionValue(f"{label}: could not expand '{raw}' ({e})")
                     self.logger.warning(f"{label}: could not expand '{raw}' ({e}) - ignoring this value")
                     continue
             if text:
@@ -2267,6 +2281,8 @@ class Plugin(indigo.PluginBase):
                     return float(text)
                 except ValueError:
                     shown = text if text == str(raw).strip() else f"'{raw}' -> '{text}'"
+                    if source == "action":
+                        raise _BadActionValue(f"{label}: value {shown} is not a number")
                     self.logger.warning(f"{label}: {source} value {shown} is not a number - ignoring it and using the next fallback")
                     continue
         return fallback
@@ -2659,9 +2675,13 @@ class Plugin(indigo.PluginBase):
                 ``deviceId`` and any per-call field overrides in ``props``.
         """
         dev = indigo.devices[pluginAction.deviceId]
-        power_kw = self._resolve_number(pluginAction.props.get("power"), dev.pluginProps.get("forceChargingPower"), 5.0, "Power (kW)")
-        cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), dev.pluginProps.get("forceChargingCutoffSoC"), 100.0, "Cutoff SoC (%)")
-        duration_min = self._resolve_number(pluginAction.props.get("duration"), dev.pluginProps.get("forceChargingDuration"), 120.0, "Duration (min)")
+        try:
+            power_kw = self._resolve_number(pluginAction.props.get("power"), dev.pluginProps.get("forceChargingPower"), 5.0, "Power (kW)")
+            cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), dev.pluginProps.get("forceChargingCutoffSoC"), 100.0, "Cutoff SoC (%)")
+            duration_min = self._resolve_number(pluginAction.props.get("duration"), dev.pluginProps.get("forceChargingDuration"), 120.0, "Duration (min)")
+        except _BadActionValue as e:
+            self.logger.error(f"{dev.name}: {e} - dispatch not started")
+            return
         power_limit_kw = min(DISPATCH_POWER_ABSOLUTE_MAX_KW, self._resolve_power_limit_kw(dev))
         if not self._validate_dispatch_number(dev, "Force Charging Power (kW)", power_kw, 0.0, power_limit_kw):
             return
@@ -2692,9 +2712,13 @@ class Plugin(indigo.PluginBase):
                 ``deviceId`` and any per-call field overrides in ``props``.
         """
         dev = indigo.devices[pluginAction.deviceId]
-        power_kw = self._resolve_number(pluginAction.props.get("power"), dev.pluginProps.get("forceDischargingPower"), 5.0, "Power (kW)")
-        cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), dev.pluginProps.get("forceDischargingCutoffSoC"), 20.0, "Cutoff SoC (%)")
-        duration_min = self._resolve_number(pluginAction.props.get("duration"), dev.pluginProps.get("forceDischargingDuration"), 120.0, "Duration (min)")
+        try:
+            power_kw = self._resolve_number(pluginAction.props.get("power"), dev.pluginProps.get("forceDischargingPower"), 5.0, "Power (kW)")
+            cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), dev.pluginProps.get("forceDischargingCutoffSoC"), 20.0, "Cutoff SoC (%)")
+            duration_min = self._resolve_number(pluginAction.props.get("duration"), dev.pluginProps.get("forceDischargingDuration"), 120.0, "Duration (min)")
+        except _BadActionValue as e:
+            self.logger.error(f"{dev.name}: {e} - dispatch not started")
+            return
         power_limit_kw = min(DISPATCH_POWER_ABSOLUTE_MAX_KW, self._resolve_power_limit_kw(dev))
         if not self._validate_dispatch_number(dev, "Force Discharging Power (kW)", power_kw, 0.0, power_limit_kw):
             return
@@ -2733,9 +2757,13 @@ class Plugin(indigo.PluginBase):
                 ``deviceId`` and any per-call field overrides in ``props``.
         """
         dev = indigo.devices[pluginAction.deviceId]
-        import_power_kw = self._resolve_number(pluginAction.props.get("power"), dev.pluginProps.get("forceImportPower"), 5.0, "Power (kW)")
-        cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), dev.pluginProps.get("forceImportCutoffSoC"), 90.0, "Cutoff SoC (%)")
-        duration_min = self._resolve_number(pluginAction.props.get("duration"), dev.pluginProps.get("forceImportDuration"), 120.0, "Duration (min)")
+        try:
+            import_power_kw = self._resolve_number(pluginAction.props.get("power"), dev.pluginProps.get("forceImportPower"), 5.0, "Power (kW)")
+            cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), dev.pluginProps.get("forceImportCutoffSoC"), 90.0, "Cutoff SoC (%)")
+            duration_min = self._resolve_number(pluginAction.props.get("duration"), dev.pluginProps.get("forceImportDuration"), 120.0, "Duration (min)")
+        except _BadActionValue as e:
+            self.logger.error(f"{dev.name}: {e} - dispatch not started")
+            return
         power_limit_kw = min(DISPATCH_POWER_ABSOLUTE_MAX_KW, self._resolve_power_limit_kw(dev))
         if not self._validate_dispatch_number(dev, "Force Import Power (kW)", import_power_kw, 0.0, power_limit_kw):
             return
@@ -2806,9 +2834,13 @@ class Plugin(indigo.PluginBase):
             mode = int(pluginAction.props.get("mode", DISPATCH_MODE_SOC_CONTROL))
         except (TypeError, ValueError):
             mode = DISPATCH_MODE_SOC_CONTROL
-        power_kw = self._resolve_number(pluginAction.props.get("power"), None, 0.0, "Power (kW)")
-        cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), None, 100.0, "Cutoff SoC (%)")
-        duration_min = self._resolve_number(pluginAction.props.get("duration"), None, 120.0, "Duration (min)")
+        try:
+            power_kw = self._resolve_number(pluginAction.props.get("power"), None, 0.0, "Power (kW)")
+            cutoff_soc = self._resolve_number(pluginAction.props.get("cutoffSoC"), None, 100.0, "Cutoff SoC (%)")
+            duration_min = self._resolve_number(pluginAction.props.get("duration"), None, 120.0, "Duration (min)")
+        except _BadActionValue as e:
+            self.logger.error(f"{dev.name}: {e} - dispatch not started")
+            return
         if not self._validate_dispatch_number(dev, "Dispatch Duration (min)", duration_min, DISPATCH_DURATION_MIN_MINUTES, DISPATCH_DURATION_MAX_MINUTES):
             return
         duration_s = int(duration_min * 60)
