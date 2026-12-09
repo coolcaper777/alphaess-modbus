@@ -156,6 +156,7 @@ If you have an existing **AlphaESS Inverter** device from before this device was
 
 ## Changelog
 
+- **2026.10.15** - Web dashboard: the Force Charging, Force Discharging and Dispatch buttons now report "Dispatch did not start - see the plugin log" when the action was rejected or the write failed (they used to say OK), and `dispatchOwner` is put back to `none` in that case instead of being left on `manual`.
 - **2026.10.14** - Web dashboard: a state the plugin has not written yet now shows as "-" instead of a made-up 0 (the flow diagram still treats it as 0).
 - **2026.10.13** - Dispatch/Force actions now refuse to run (and log an error) when an Action field is filled in but cannot be read as a number, for example a variable that holds text, instead of falling back to a default and dispatching anyway. A bad device default still only logs a warning. Fixed the Grid device clearing its own error flag: `gridFrequency` was written after a failed grid-cluster read had set the error, and every state write clears it, so the failure was hidden until the next poll.
 - **2026.10.12** - Web dashboard: the Advanced Dispatch mode picker now explains what the selected mode does and hides the Power and Cutoff SoC fields that mode ignores. Mode 2 warns when the cut-off is on the wrong side of the battery's current SoC (the battery would just idle), mode 4 is marked unverified (AlphaESS and community sources describe it differently), and a note says that starting a dispatch from the dashboard sets `dispatchOwner` to `manual`.

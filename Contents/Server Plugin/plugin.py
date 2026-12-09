@@ -1602,6 +1602,10 @@ class Plugin(indigo.PluginBase):
         # HA implementation's in-memory auto-off timer without needing
         # Indigo-side scheduling.
         self._dispatch_end_at: dict = {}
+        # dev.id -> time.time() of the last dispatch write that succeeded; lets
+        # the dashboard's dispatch endpoints tell whether the action they just
+        # ran actually started a dispatch (the actions return nothing).
+        self._last_dispatch_started: dict = {}
         # inverter device id -> Force Import servo state (target_import_w,
         # soc_raw, duration_s, power_limit_w, last_power_raw, last_write_time,
         # near_zero_since). Populated by force_import_action, serviced once
@@ -2396,6 +2400,7 @@ class Plugin(indigo.PluginBase):
 
         end_at = time.time() + duration_s
         self._dispatch_end_at[dev.id] = end_at
+        self._last_dispatch_started[dev.id] = time.time()
         mode_label = DISPATCH_MODE_LABELS.get(mode, f"Unknown mode ({mode})")
         cutoff_pct = soc_raw * DISPATCH_SOC_SCALE if mode == DISPATCH_MODE_SOC_CONTROL else 0.0
         # Optimistic feedback, immediately - _poll_inverter's dispatch-block
@@ -3231,12 +3236,11 @@ class Plugin(indigo.PluginBase):
         Note: force_charging_action/force_discharging_action/dispatch_action/
         dispatch_reset_action only ever log their own validation failures
         (e.g. an out-of-range power value) - they don't raise or return a
-        status - so "ok": true here means "the request was received and
-        processed," not "the dispatch definitely landed." Same posture the
-        Plugins-menu items and Action Group steps already have; a rejected
-        value shows up in the plugin log/Indigo Events log, and the
-        dashboard's own Dispatch card reflects real state on its next poll
-        either way.
+        status. For an engaging call this method therefore checks
+        ``_last_dispatch_started`` afterwards: if no dispatch write succeeded
+        since the call began, it puts dispatchOwner back to "none" and replies
+        ``ok: false`` (the reason is in the plugin log). For a reset,
+        "ok": true still means "the request was received and processed".
 
         Args:
             action: The inbound HTTP request wrapper.
@@ -3259,11 +3263,20 @@ class Plugin(indigo.PluginBase):
                 reply["content"] = json.dumps({"ok": False, "error": "No configured AlphaESS Inverter device found"})
                 return reply
 
+            started_after = time.time()
             if engage:
                 self._set_dispatch_owner("manual")
             callback(_DashboardPluginAction(dev.id, query))
             if not engage:
                 self._set_dispatch_owner("none")
+            elif self._last_dispatch_started.get(dev.id, 0.0) < started_after:
+                # The action returned without starting a dispatch (rejected
+                # value, unreadable field, or a failed Modbus write - already
+                # logged). Do not leave the automations switched off for it.
+                self._set_dispatch_owner("none")
+                reply["status"] = 200
+                reply["content"] = json.dumps({"ok": False, "error": "Dispatch did not start - see the plugin log"})
+                return reply
 
             reply["status"] = 200
             reply["content"] = json.dumps({"ok": True})
