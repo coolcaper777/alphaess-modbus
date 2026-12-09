@@ -156,6 +156,7 @@ If you have an existing **AlphaESS Inverter** device from before this device was
 
 ## Changelog
 
+- **2026.10.12** - Web dashboard: the Advanced Dispatch mode picker now explains what the selected mode does and hides the Power and Cutoff SoC fields that mode ignores. Mode 2 warns when the cut-off is on the wrong side of the battery's current SoC (the battery would just idle), mode 4 is marked unverified (AlphaESS and community sources describe it differently), and a note says that starting a dispatch from the dashboard sets `dispatchOwner` to `manual`.
 - **2026.10.11** - Dispatch/Force action fields now expand `%%v:...%%` and `%%d:...%%` placeholders (previously the literal text was ignored and the device default used instead, so e.g. a variable-driven cutoff silently became the default). Non-numeric values now log a warning instead of falling back silently.
 
 ## Credits

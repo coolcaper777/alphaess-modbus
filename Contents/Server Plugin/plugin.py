@@ -527,6 +527,8 @@ DASHBOARD_HTML = """<!doctype html>
     font: inherit; color: var(--text-primary); background: var(--surface-1);
     border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
   }
+  .modeHelp { color: var(--text-muted); font-size: 12.5px; line-height: 1.45; }
+  .modeWarn { color: var(--status-critical); font-size: 12.5px; line-height: 1.45; }
   .dispatchSummary { cursor: pointer; color: var(--text-secondary); font-size: 13px; margin-top: 4px; }
   footer { margin-top: 24px; color: var(--text-muted); font-size: 12px; }
 </style>
@@ -558,6 +560,7 @@ DASHBOARD_HTML = """<!doctype html>
         <button type="button" id="btnForceDischarging" class="dispatchBtn">Force Discharging</button>
         <button type="button" id="btnStopDispatch" class="dispatchBtn dispatchBtn-stop">Stop Dispatch</button>
       </div>
+      <div class="modeHelp" style="margin-top:8px;">Starting a dispatch here sets the dispatch owner to "manual". Indigo automations that guard the battery (SoC ceiling, EV hold, top-ups) stand aside until the dispatch ends or you press Stop Dispatch.</div>
       <details style="margin-top:10px;">
         <summary class="dispatchSummary">Advanced Dispatch</summary>
         <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
@@ -573,10 +576,12 @@ DASHBOARD_HTML = """<!doctype html>
               <option value="19">No Battery Charge</option>
             </select>
           </label>
-          <label class="dispatchField">Power (kW, +discharge / -charge)
+          <div class="modeHelp" id="modeHelp"></div>
+          <div class="modeWarn" id="modeWarn"></div>
+          <label class="dispatchField" id="fieldPower">Power (kW, +discharge / -charge)
             <input type="number" id="dispatchPower" step="0.1" placeholder="device default">
           </label>
-          <label class="dispatchField">Cutoff SoC (%)
+          <label class="dispatchField" id="fieldCutoff">Cutoff SoC (%)
             <input type="number" id="dispatchCutoffSoc" step="1" placeholder="100">
           </label>
           <label class="dispatchField">Duration (min)
@@ -1203,6 +1208,7 @@ DASHBOARD_HTML = """<!doctype html>
       deviceSelect.value = data.deviceId;
     }
     selectedDeviceId = data.deviceId;
+    updateModeHelp();
   }
 
   function poll() {
@@ -1224,6 +1230,50 @@ DASHBOARD_HTML = """<!doctype html>
     selectedDeviceId = deviceSelect.value;
     poll();
   });
+
+  // What each dispatch mode does, shown under the Mode picker. Sources: the
+  // official AlphaESS "Modbus / Sever API SOP" V1.2 and Hillview Lodge's
+  // notes. power/cutoff say which fields the mode actually uses (the plugin
+  // ignores the others). Mode 4 is marked unverified because the two
+  // sources describe it differently.
+  var MODE_INFO = {
+    "1": {power: true, cutoff: false, text: "Battery only charges from PV. Solar serves the house first, the rest charges the battery, and any excess goes to the grid. The battery does not discharge and never buys grid power. Uses power (enter a negative value) and duration."},
+    "2": {power: true, cutoff: true, text: "Charges or discharges the battery at the power you set until it reaches the cut-off SoC, then it goes idle. Power above 0 discharges to the house and exports any excess. Power below 0 charges from the grid. Power 0 holds the battery still. Uses power, cut-off SoC and duration."},
+    "3": {power: true, cutoff: false, text: "Normal self-use, but battery charge and discharge power are limited to the absolute value of the power you set. Uses power and duration."},
+    "4": {power: false, cutoff: false, text: "Maximise Output. UNVERIFIED: AlphaESS describes it like Load Following, other sources say it exports as much as possible by discharging the battery. Uses duration only."},
+    "5": {power: true, cutoff: false, text: "Normal Mode. Same as Load Following: self-use with battery power limited to the absolute value of the power you set. Uses power and duration."},
+    "6": {power: false, cutoff: false, text: "Optimise Consumption. Charges the battery at full power without suppressing solar. The house may draw from the grid. Uses duration only."},
+    "7": {power: false, cutoff: false, text: "Maximise Consumption. Charges the battery at full power and switches solar off. Meant for negative-price periods. Uses duration only."},
+    "19": {power: false, cutoff: false, text: "No Battery Charge. The battery cannot charge but can still discharge to the house. Not available on some older inverters. Uses duration only."}
+  };
+
+  function updateModeHelp() {
+    var mode = document.getElementById("dispatchMode").value;
+    var info = MODE_INFO[mode];
+    if (!info) return;
+    document.getElementById("modeHelp").textContent = info.text;
+    document.getElementById("fieldPower").style.display = info.power ? "" : "none";
+    document.getElementById("fieldCutoff").style.display = info.cutoff ? "" : "none";
+    var warn = "";
+    if (mode === "2") {
+      var soc = flowLatest && flowLatest.battery ? Number(flowLatest.battery.batterySoC) : NaN;
+      var power = parseFloat(document.getElementById("dispatchPower").value);
+      var cutoffRaw = document.getElementById("dispatchCutoffSoc").value;
+      var cutoff = parseFloat(cutoffRaw);
+      if (!isNaN(soc) && !isNaN(power) && cutoffRaw !== "" && !isNaN(cutoff) && power !== 0) {
+        if (power > 0 && cutoff >= soc) {
+          warn = "Battery is at " + soc.toFixed(0) + "%. A discharge needs a cut-off below that, otherwise the battery just sits idle.";
+        } else if (power < 0 && cutoff <= soc) {
+          warn = "Battery is at " + soc.toFixed(0) + "%. A charge needs a cut-off above that, otherwise the battery just sits idle.";
+        }
+      }
+    }
+    document.getElementById("modeWarn").textContent = warn;
+  }
+  document.getElementById("dispatchMode").addEventListener("change", updateModeHelp);
+  document.getElementById("dispatchPower").addEventListener("input", updateModeHelp);
+  document.getElementById("dispatchCutoffSoc").addEventListener("input", updateModeHelp);
+  updateModeHelp();
 
   // clearTimer tracked so a quick second click (or the "Done" auto-clear
   // below) can't race a still-pending clear from an earlier call and wipe
