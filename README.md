@@ -68,6 +68,8 @@ Auto-created under the Inverter. `pvPower` plus a per-string voltage/current/pow
 | `pv1Voltage` … `pv6Voltage` | Per-string voltage (V) |
 | `pv1Current` … `pv6Current` | Per-string current (A) |
 | `pv1Power` … `pv6Power` | Per-string power (W) |
+| `lifetimeSolarEnergy` | Lifetime solar energy generated (kWh), register `0x043E` |
+| `solarEnergyToday` | Solar energy generated since local midnight (kWh) — derived, see *Daily totals* below |
 
 ### AlphaESS Battery (`batteryDevice`)
 
@@ -83,6 +85,8 @@ Auto-created under the Inverter.
 | `batteryMinCellTemp` / `batteryMaxCellTemp` | Min/max individual cell temperature (°C) |
 | `batteryCapacity` | Rated capacity (kWh) |
 | `batteryChargeEnergy` / `batteryDischargeEnergy` | Lifetime energy charged/discharged (kWh) |
+| `batteryChargeFromGridEnergy` | Lifetime energy charged into the battery from the grid (kWh), register `0x0124` |
+| `batteryChargeToday` / `batteryDischargeToday` / `batteryChargeFromGridToday` | Energy charged / discharged / charged from the grid since local midnight (kWh) — derived |
 | `batteryFull` | `true` when the BMS itself reports the battery as full |
 | `batteryRemainingTime` | BMS estimate of time to full charge or empty, whichever direction the battery is currently going (min) |
 
@@ -102,6 +106,11 @@ Auto-created under the Inverter.
 | `gridFrequency` | Grid frequency (Hz), read from the inverter's own frequency sensor |
 | `lifetimeFeedToGrid` | Lifetime energy exported to grid (kWh) |
 | `lifetimeConsumedFromGrid` | Lifetime energy imported from grid (kWh) |
+| `gridImportToday` / `gridExportToday` | Energy imported / exported since local midnight (kWh) — derived |
+
+#### Daily totals
+
+The inverter exposes **lifetime** energy counters only (AlphaESS's own register list has no daily registers), so every `...Today` state is derived: the lifetime counter now minus its value at the first poll of the local day. The start-of-day values are stored as states (`...AtMidnight`, `dailyBaselineDate`) on the same device, so they survive a plugin restart. If a lifetime counter ever goes *down* (for example after an inverter reset) the baseline is reset and a warning is logged — the plugin never publishes a negative or inflated daily total. The first day after installing or upgrading is a partial day, counting from the first poll.
 
 Grid current isn't exposed - neither of the two independent, actively-maintained community register maps this plugin cross-checks against (see Credits) documents that register, so there's no verified source for its scale or reliability. It's derivable from `gridPower / gridVoltage` per phase if you need it.
 

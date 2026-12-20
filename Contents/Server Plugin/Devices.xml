@@ -303,6 +303,29 @@
                 <ControlPageLabel>String 6 Power</ControlPageLabel>
                 <Units>W</Units>
             </State>
+            <State id="lifetimeSolarEnergy">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Lifetime Solar Generation Changed</TriggerLabel>
+                <ControlPageLabel>Lifetime Solar Generation</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="solarEnergyToday">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Solar Generated Today Changed</TriggerLabel>
+                <ControlPageLabel>Solar Generated Today</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="solarEnergyAtMidnight">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Solar Start-of-Day Baseline Changed</TriggerLabel>
+                <ControlPageLabel>Solar Lifetime at Start of Day (internal)</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="dailyBaselineDate">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Daily Baseline Date Changed</TriggerLabel>
+                <ControlPageLabel>Daily Baseline Date (internal)</ControlPageLabel>
+            </State>
         </States>
         <UiDisplayStateId>pvPower</UiDisplayStateId>
     </Device>
@@ -400,6 +423,53 @@
                 <ControlPageLabel>Time to Full/Empty</ControlPageLabel>
                 <Units>min</Units>
             </State>
+            <State id="batteryChargeFromGridEnergy">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Lifetime Battery Charge from Grid Changed</TriggerLabel>
+                <ControlPageLabel>Lifetime Charge from Grid</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="batteryChargeToday">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Battery Charged Today Changed</TriggerLabel>
+                <ControlPageLabel>Battery Charged Today</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="batteryDischargeToday">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Battery Discharged Today Changed</TriggerLabel>
+                <ControlPageLabel>Battery Discharged Today</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="batteryChargeFromGridToday">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Battery Charged from Grid Today Changed</TriggerLabel>
+                <ControlPageLabel>Battery Charged from Grid Today</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="batteryChargeAtMidnight">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Charge Baseline Changed</TriggerLabel>
+                <ControlPageLabel>Charge Lifetime at Start of Day (internal)</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="batteryDischargeAtMidnight">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Discharge Baseline Changed</TriggerLabel>
+                <ControlPageLabel>Discharge Lifetime at Start of Day (internal)</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="batteryChargeFromGridAtMidnight">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Grid-Charge Baseline Changed</TriggerLabel>
+                <ControlPageLabel>Grid-Charge Lifetime at Start of Day (internal)</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="dailyBaselineDate">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Daily Baseline Date Changed</TriggerLabel>
+                <ControlPageLabel>Daily Baseline Date (internal)</ControlPageLabel>
+            </State>
         </States>
         <UiDisplayStateId>batterySoC</UiDisplayStateId>
     </Device>
@@ -473,6 +543,35 @@
                 <TriggerLabel>Lifetime Energy Consumed from Grid Changed</TriggerLabel>
                 <ControlPageLabel>Lifetime Consumed from Grid</ControlPageLabel>
                 <Units>kWh</Units>
+            </State>
+            <State id="gridImportToday">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Imported from Grid Today Changed</TriggerLabel>
+                <ControlPageLabel>Imported from Grid Today</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="gridExportToday">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Exported to Grid Today Changed</TriggerLabel>
+                <ControlPageLabel>Exported to Grid Today</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="gridImportAtMidnight">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Import Baseline Changed</TriggerLabel>
+                <ControlPageLabel>Import Lifetime at Start of Day (internal)</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="gridExportAtMidnight">
+                <ValueType>Number</ValueType>
+                <TriggerLabel>Export Baseline Changed</TriggerLabel>
+                <ControlPageLabel>Export Lifetime at Start of Day (internal)</ControlPageLabel>
+                <Units>kWh</Units>
+            </State>
+            <State id="dailyBaselineDate">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Daily Baseline Date Changed</TriggerLabel>
+                <ControlPageLabel>Daily Baseline Date (internal)</ControlPageLabel>
             </State>
         </States>
         <UiDisplayStateId>gridPower</UiDisplayStateId>

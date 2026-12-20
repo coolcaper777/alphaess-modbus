@@ -157,6 +157,9 @@ REGISTERS = {
     "batterySoH": {"address": 283, "words": 1, "signed": False, "decimals": 1},
     "batteryChargeEnergy": {"address": 288, "words": 2, "signed": False, "decimals": 1},
     "batteryDischargeEnergy": {"address": 290, "words": 2, "signed": False, "decimals": 1},
+    # 0x0124 "Battery energy charge from grid" - 0.1 kWh/bit, lifetime. Documented in
+    # AlphaESS's own Household Modbus parameter list (checked 2026-12-20).
+    "batteryChargeFromGridEnergy": {"address": 292, "words": 2, "signed": False, "decimals": 1},
     "batteryPower": {"address": 294, "words": 1, "signed": True, "decimals": 0},
     "batteryRemainingTime": {"address": 295, "words": 1, "signed": False, "decimals": 0},
     # Aggregate fault/warning bitmaps across all battery modules - source and
@@ -208,6 +211,10 @@ REGISTERS = {
     # currently needs them; reading past them costs nothing extra since the
     # cluster already has to span up to invWorkMode at 1088.
     "invWorkMode": {"address": 1088, "words": 1, "signed": False, "decimals": 0},
+    # 0x043E "Inverter Total PV Energy" - 32-bit, 0.1 kWh/bit, lifetime (AlphaESS's own
+    # Household Modbus parameter list, checked 2026-12-20). Inside the 1052-1088 solar
+    # cluster, so no extra Modbus round trip.
+    "lifetimeSolarEnergy": {"address": 1086, "words": 2, "signed": False, "decimals": 1},
     # Inverter warning/fault bitmaps (one logical bitmap each, split across 2
     # uint32 words for Modbus width reasons per senalse/ha-alphaess-modbus's
     # register_map.md - not two separate categories). Already inside this
@@ -382,16 +389,18 @@ INVERTER_STATE_KEYS = [
     "dispatchActive", "dispatchType", "dispatchModeLabel", "dispatchPowerTarget", "dispatchEndsAt",
     "dispatchCutoffSoC", "systemHealthOK", "systemHealthDetail",
 ]
-SOLAR_STATE_KEYS = ["pvPower"] + [f"pv{n}{suffix}" for n in PV_STRINGS for suffix in ("Voltage", "Current", "Power")]
+SOLAR_STATE_KEYS = ["pvPower", "lifetimeSolarEnergy", "solarEnergyToday"] + [f"pv{n}{suffix}" for n in PV_STRINGS for suffix in ("Voltage", "Current", "Power")]
 BATTERY_STATE_KEYS = [
     "batteryPower", "batterySoC", "batterySoH", "batteryVoltage", "batteryCurrent",
     "batteryMinCellVoltage", "batteryMaxCellVoltage", "batteryMinCellTemp", "batteryMaxCellTemp",
     "batteryCapacity", "batteryChargeEnergy", "batteryDischargeEnergy", "batteryFull", "batteryRemainingTime",
+    "batteryChargeFromGridEnergy", "batteryChargeToday", "batteryDischargeToday", "batteryChargeFromGridToday",
 ]
 GRID_STATE_KEYS = [
     "gridPower", "gridPowerA", "gridPowerB", "gridPowerC",
     "gridVoltage", "gridVoltageB", "gridVoltageC",
     "gridFrequency", "lifetimeFeedToGrid", "lifetimeConsumedFromGrid",
+    "gridImportToday", "gridExportToday",
 ]
 
 # Batched read ranges covering every address in REGISTERS, so a poll takes 4
@@ -685,6 +694,9 @@ DASHBOARD_HTML = """<!doctype html>
     container.appendChild(row("State of health", fmt(battery.batterySoH, 1, "%")));
     container.appendChild(row("Min / max cell temp", fmt(battery.batteryMinCellTemp, 1, "\u00b0C") + " / " + fmt(battery.batteryMaxCellTemp, 1, "\u00b0C")));
     container.appendChild(row("Rated capacity", fmt(battery.batteryCapacity, 1, "kWh")));
+    container.appendChild(row("Charged today", fmt(battery.batteryChargeToday, 1, "kWh")));
+    container.appendChild(row("Discharged today", fmt(battery.batteryDischargeToday, 1, "kWh")));
+    container.appendChild(row("Charged from grid today", fmt(battery.batteryChargeFromGridToday, 1, "kWh")));
     container.appendChild(row("Lifetime charge", fmt(battery.batteryChargeEnergy, 1, "kWh")));
     container.appendChild(row("Lifetime discharge", fmt(battery.batteryDischargeEnergy, 1, "kWh")));
     if (battery.batteryFull) {
@@ -760,6 +772,8 @@ DASHBOARD_HTML = """<!doctype html>
       container.appendChild(row("Voltage", fmt(grid.gridVoltage, 0, "V")));
     }
     container.appendChild(row("Frequency", fmt(grid.gridFrequency, 2, "Hz")));
+    container.appendChild(row("Imported today", fmt(grid.gridImportToday, 2, "kWh")));
+    container.appendChild(row("Exported today", fmt(grid.gridExportToday, 2, "kWh")));
     container.appendChild(row("Lifetime fed to grid", fmt(grid.lifetimeFeedToGrid, 2, "kWh")));
     container.appendChild(row("Lifetime consumed from grid", fmt(grid.lifetimeConsumedFromGrid, 2, "kWh")));
   }
@@ -796,6 +810,8 @@ DASHBOARD_HTML = """<!doctype html>
       table.appendChild(tr);
     }
     container.appendChild(table);
+    container.appendChild(row("Generated today", fmt(solar.solarEnergyToday, 1, "kWh")));
+    container.appendChild(row("Lifetime generation", fmt(solar.lifetimeSolarEnergy, 1, "kWh")));
   }
 
   // ---------- Flow diagram (added 2026-09-13) ----------
@@ -1474,6 +1490,40 @@ def _decode_fault_bits(raw: int, bit_names: dict) -> str:
     return ", ".join(bit_names.get(i, f"bit {i}") for i in range(32) if raw & (1 << i))
 
 
+def _daily_state_updates(dev_states, today: str, items: list) -> tuple:
+    """Build the state updates for "today" energy totals derived from lifetime counters.
+
+    The inverter only exposes lifetime counters (AlphaESS's own register list has no
+    daily registers), so each "today" figure is the counter now minus its value at the
+    first poll of the local day. The baselines are stored as states on the same device
+    so they survive a plugin restart. A counter that goes DOWN (inverter reset) is
+    re-baselined to its new value rather than published as a negative or huge number.
+
+    Args:
+        dev_states: The child device's current states (supports ``.get``).
+        today (str): Local date, ``YYYY-MM-DD``.
+        items (list): ``(lifetime_value, today_key, baseline_key, decimals)`` tuples.
+
+    Returns:
+        tuple: ``(updates, notes)`` - state dicts for ``updateStatesOnServer`` and a list
+            of messages for the log (counter drops).
+    """
+    updates = []
+    notes = []
+    new_day = dev_states.get("dailyBaselineDate") != today
+    for value, today_key, baseline_key, decimals in items:
+        base = dev_states.get(baseline_key)
+        if new_day or not isinstance(base, (int, float)):
+            base = value
+        elif value < base:
+            notes.append(f"{today_key}: lifetime counter went down ({value} < {base}); baseline reset, today's total restarts from 0")
+            base = value
+        updates.append({"key": baseline_key, "value": base, "decimalPlaces": decimals})
+        updates.append({"key": today_key, "value": round(value - base, decimals), "decimalPlaces": decimals})
+    updates.append({"key": "dailyBaselineDate", "value": today})
+    return updates, notes
+
+
 def _decode_value(registers: list, signed: bool, decimals: int) -> float:
     """Combine 1 or 2 raw Modbus registers into a signed/scaled numeric value.
 
@@ -2015,6 +2065,7 @@ class Plugin(indigo.PluginBase):
         solar_dev = self._get_or_create_child(dev, "solarDevice", "Solar")
         battery_dev = self._get_or_create_child(dev, "batteryDevice", "Battery")
         grid_dev = self._get_or_create_child(dev, "gridDevice", "Grid")
+        today = time.strftime("%Y-%m-%d")  # local date: "today" totals roll over at local midnight
 
         # decimalPlaces controls Indigo's own display formatting - plain
         # round() doesn't help here, since Indigo shows the raw double's full
@@ -2041,6 +2092,13 @@ class Plugin(indigo.PluginBase):
                 {"key": "lifetimeFeedToGrid", "value": values["lifetimeFeedToGrid"], "decimalPlaces": 2},
                 {"key": "lifetimeConsumedFromGrid", "value": values["lifetimeConsumedFromGrid"], "decimalPlaces": 2},
             ])
+            daily, notes = _daily_state_updates(grid_dev.states, today, [
+                (values["lifetimeFeedToGrid"], "gridExportToday", "gridExportAtMidnight", 2),
+                (values["lifetimeConsumedFromGrid"], "gridImportToday", "gridImportAtMidnight", 2),
+            ])
+            grid_dev.updateStatesOnServer(daily)
+            for note in notes:
+                self.logger.warning(f"{grid_dev.name}: {note}")
             grid_dev.setErrorStateOnServer(None)
         else:
             grid_dev.setErrorStateOnServer(cluster_errors.get(GRID_CLUSTER_START, "Modbus read error"))
@@ -2059,9 +2117,18 @@ class Plugin(indigo.PluginBase):
                 {"key": "batteryCapacity", "value": values["batteryCapacity"], "decimalPlaces": 1},
                 {"key": "batteryChargeEnergy", "value": values["batteryChargeEnergy"], "decimalPlaces": 1},
                 {"key": "batteryDischargeEnergy", "value": values["batteryDischargeEnergy"], "decimalPlaces": 1},
+                {"key": "batteryChargeFromGridEnergy", "value": values["batteryChargeFromGridEnergy"], "decimalPlaces": 1},
                 {"key": "batteryFull", "value": int(values["batteryStatus"]) == 1},
                 {"key": "batteryRemainingTime", "value": int(values["batteryRemainingTime"])},
             ])
+            daily, notes = _daily_state_updates(battery_dev.states, today, [
+                (values["batteryChargeEnergy"], "batteryChargeToday", "batteryChargeAtMidnight", 1),
+                (values["batteryDischargeEnergy"], "batteryDischargeToday", "batteryDischargeAtMidnight", 1),
+                (values["batteryChargeFromGridEnergy"], "batteryChargeFromGridToday", "batteryChargeFromGridAtMidnight", 1),
+            ])
+            battery_dev.updateStatesOnServer(daily)
+            for note in notes:
+                self.logger.warning(f"{battery_dev.name}: {note}")
             battery_dev.setErrorStateOnServer(None)
         else:
             battery_dev.setErrorStateOnServer(cluster_errors.get(BATTERY_CLUSTER_START, "Modbus read error"))
@@ -2074,6 +2141,13 @@ class Plugin(indigo.PluginBase):
                 solar_states.append({"key": f"pv{n}Voltage", "value": values[f"pv{n}Voltage"], "decimalPlaces": 1})
                 solar_states.append({"key": f"pv{n}Current", "value": values[f"pv{n}Current"], "decimalPlaces": 1})
                 solar_states.append({"key": f"pv{n}Power", "value": int(values[f"pv{n}Power"])})
+            solar_states.append({"key": "lifetimeSolarEnergy", "value": values["lifetimeSolarEnergy"], "decimalPlaces": 1})
+            daily, notes = _daily_state_updates(solar_dev.states, today, [
+                (values["lifetimeSolarEnergy"], "solarEnergyToday", "solarEnergyAtMidnight", 1),
+            ])
+            solar_states.extend(daily)
+            for note in notes:
+                self.logger.warning(f"{solar_dev.name}: {note}")
             solar_dev.updateStatesOnServer(solar_states)
             solar_dev.setErrorStateOnServer(None)
             self.logger.debug(f"{dev.name}: pvPower = {pv_power} (summed 6 PV strings)")
