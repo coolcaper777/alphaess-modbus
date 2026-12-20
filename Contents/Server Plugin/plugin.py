@@ -1882,6 +1882,16 @@ class Plugin(indigo.PluginBase):
         super().deviceStartComm(dev)
         self.logger.debug(f"deviceStartComm: {dev.name}")
         dev.stateListOrDisplayStateIdChanged()
+        if dev.deviceTypeId == "inverter":
+            # The inverter's first poll writes to its Solar/Battery/Grid children straight
+            # away, and Indigo starts the parent before it has refreshed the children's own
+            # state lists. After an upgrade that adds states, those first writes would be
+            # refused ("state key ... not defined") and logged as errors that aren't real
+            # ones. Refresh the children's lists first so the first poll lands cleanly.
+            for child_type in ("solarDevice", "batteryDevice", "gridDevice"):
+                child = self._find_child(dev.id, child_type)
+                if child is not None:
+                    child.stateListOrDisplayStateIdChanged()
         if dev.configured:
             # dev.configured is False for the moment between "New Device" and
             # Save being clicked (pluginProps are still empty then) - polling
